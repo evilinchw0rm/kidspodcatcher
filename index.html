@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Podcasts</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#fff;--fg:#1c1c1e;--card:#f2f2f7;--accent:#0a84ff;--mut:#6e6e73;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f5f5f7;--card:#1c1c1e;--mut:#98989d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 16px 150px}
+h1{font-size:28px;margin:20px 0 12px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.tab{flex:1;min-width:140px;border:0;border-radius:14px;padding:12px;background:var(--card);color:var(--fg);font-size:17px;font-weight:600}
+.tab.on{background:var(--accent);color:#fff}
+.show{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+.show img{width:72px;height:72px;border-radius:12px;background:var(--card)}
+.ep{display:flex;gap:10px;align-items:center;width:100%;text-align:left;border:0;background:var(--card);color:var(--fg);border-radius:12px;padding:12px;margin-bottom:8px;font-size:16px}
+.ep.on{outline:2px solid var(--accent)}
+.n{color:var(--mut);min-width:34px;font-variant-numeric:tabular-nums}
+.d{color:var(--mut);font-size:13px}
+#bar{position:fixed;left:0;right:0;bottom:0;background:var(--card);padding:12px 16px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -1px 0 rgba(128,128,128,.3)}
+#bar audio{width:100%}
+#now{font-weight:600;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.msg{color:var(--mut);padding:20px 0}
+</style>
+</head>
+<body>
+<h1>Podcasts</h1>
+<div class="tabs" id="tabs"></div>
+<div id="main"><div class="msg">Loading…</div></div>
+<div id="bar" hidden><div id="now"></div><audio id="p" controls preload="none"></audio></div>
+<script>
+// Allowlist: add or remove shows here. "match" must appear in the show's title.
+var SHOWS=[
+  {term:"Smologies with Allie Ward",match:/smologies/i},
+  {term:"Greeking Out",match:/greeking out/i}
+];
+var LIMIT=200; // iTunes API maximum per request
+var data=[],cur=0,playing=null;
+var tabs=document.getElementById("tabs"),main=document.getElementById("main"),
+    audio=document.getElementById("p"),bar=document.getElementById("bar"),now=document.getElementById("now");
+
+var errs=[];
+function jsonp(u){return new Promise(function(res,rej){
+  var cb="cb"+Math.random().toString(36).slice(2),s=document.createElement("script");
+  window[cb]=function(d){delete window[cb];s.remove();res(d);};
+  s.onerror=function(){delete window[cb];s.remove();rej(new Error("script blocked or offline"));};
+  s.src=u+"&callback="+cb;document.head.appendChild(s);
+  setTimeout(function(){if(window[cb]){delete window[cb];rej(new Error("timeout"));}},15000);
+});}
+function get(u){return fetch(u).then(function(r){if(!r.ok)throw new Error(r.status);return r.json();})
+  .catch(function(e){errs.push("fetch: "+e.message);return jsonp(u);});}
+
+async function loadShow(s){
+  var q=await get("https://itunes.apple.com/search?media=podcast&entity=podcast&limit=10&term="+encodeURIComponent(s.term));
+  var hit=q.results.find(function(x){return s.match.test(x.collectionName);});
+  if(!hit)throw new Error("Show not found: "+s.term);
+  var l=await get("https://itunes.apple.com/lookup?id="+hit.collectionId+"&entity=podcastEpisode&limit="+LIMIT);
+  var eps=l.results.filter(function(x){return x.wrapperType==="podcastEpisode"&&x.episodeUrl;})
+    .sort(function(a,b){return new Date(a.releaseDate)-new Date(b.releaseDate);}); // oldest to newest
+  return {name:hit.collectionName,art:hit.artworkUrl100,eps:eps};
+}
+
+function el(t,c,txt){var e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e;}
+
+function renderTabs(){
+  tabs.textContent="";
+  data.forEach(function(s,i){
+    var b=el("button","tab"+(i===cur?" on":""),s.name.split(" with ")[0].split(" by ")[0]);
+    b.onclick=function(){cur=i;renderTabs();renderShow();};
+    tabs.appendChild(b);
+  });
+}
+
+function renderShow(){
+  var s=data[cur];main.textContent="";
+  var h=el("div","show");var im=el("img");im.src=s.art;im.alt="";h.appendChild(im);
+  var t=el("div");t.appendChild(el("div",null,s.name)).style.fontWeight="700";
+  t.appendChild(el("div","d",s.eps.length+" episodes, oldest first"));h.appendChild(t);main.appendChild(h);
+  s.eps.forEach(function(e,i){
+    var b=el("button","ep"+(playing===e.episodeUrl?" on":""));
+    b.appendChild(el("span","n",String(i+1)));
+    var w=el("span");w.appendChild(el("div",null,e.trackName));
+    w.appendChild(el("div","d",new Date(e.releaseDate).toLocaleDateString()));
+    b.appendChild(w);
+    b.onclick=function(){play(s,i);};
+    main.appendChild(b);
+  });
+}
+
+function play(s,i){
+  var e=s.eps[i];playing=e.episodeUrl;
+  audio.src=e.episodeUrl;audio.play().catch(function(){});
+  now.textContent=e.trackName;bar.hidden=false;
+  audio.onended=function(){if(i+1<s.eps.length)play(s,i+1);}; // autoplay next, same show
+  renderShow();
+}
+
+Promise.allSettled(SHOWS.map(loadShow)).then(function(r){
+  r.forEach(function(x){if(x.status==="fulfilled")data.push(x.value);else errs.push(String(x.reason&&x.reason.message));});
+  if(!data.length){main.innerHTML="";main.appendChild(el("div","msg","Couldn't load podcasts. Check the internet connection and reload."));main.appendChild(el("div","d","Details: "+errs.join(" | ")));return;}
+  renderTabs();renderShow();
+});
+</script>
+</body>
+</html>
